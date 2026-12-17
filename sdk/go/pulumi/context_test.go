@@ -1269,3 +1269,36 @@ func TestGetOrRegisterPackageRef(t *testing.T) {
 		assert.Equal(t, int32(1), mon.calls.Load(), "concurrent calls should result in single registration")
 	})
 }
+
+func TestStackTracesDoNotShareFrames(t *testing.T) {
+	t.Parallel()
+	ctx := &Context{}
+	lines := make([]int32, 0, 2)
+	for range 2 {
+		trace := ctx.getStackTrace(0)
+		require.NotNil(t, trace.Frames[0].Pc)
+		lines = append(lines, trace.Frames[0].Pc.Line)
+		trace.Frames[0].Pc.Line = 0
+	}
+	assert.Equal(t, lines[0], lines[1])
+}
+
+// BenchmarkGetStackTrace captures stacks of growing depths, as a program does for each resource that it registers.
+func BenchmarkGetStackTrace(b *testing.B) {
+	ctx := &Context{}
+	var capture func(int) *pulumirpc.StackTrace
+	capture = func(depth int) *pulumirpc.StackTrace {
+		if depth == 0 {
+			return ctx.getStackTrace(0)
+		}
+		return capture(depth - 1)
+	}
+	for _, depth := range []int{10, 50, 100} {
+		b.Run(fmt.Sprintf("depth-%d", depth), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				capture(depth)
+			}
+		})
+	}
+}
